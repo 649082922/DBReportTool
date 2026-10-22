@@ -1,4 +1,4 @@
-// Package chart 用 go-chart 绘制趋势图（等价 Python matplotlib 版观感）。
+// Package chart 使用 go-chart 绘制巡检报告趋势图。
 package chart
 
 import (

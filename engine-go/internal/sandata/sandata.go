@@ -1,6 +1,6 @@
 // Package sandata 解析 sandata_report_v11_*_Basic.html。
 //
-// 结构约定（2026-09 济南 6 套库实测固化，与 Python 参照实现一致）：
+// 结构约定（2026-09 济南 6 套库实测固化）：
 //   - 25 个 <a name> 锚点段，目录区可重复锚名，取最后一个；
 //   - 一个锚点段可含多张表（redo_logs = 清单+切换矩阵；undo_segment_contention = 争用+Wait statistics）；
 //   - 单元格内 font color=red/#990000 为采集端告警标记。
