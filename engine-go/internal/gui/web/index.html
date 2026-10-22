@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>数据库巡检报告生成器</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font: 14px/1.6 "Segoe UI", "Microsoft YaHei", sans-serif; background: #f0f4f3; color: #1a2b33; padding: 24px; }
+  .wrap { max-width: 1040px; margin: 0 auto; }
+  h1 { font-size: 20px; color: #0f766e; margin-bottom: 4px; }
+  .sub { color: #64748b; font-size: 12px; margin-bottom: 20px; }
+  .card { background: #fff; border: 1px solid #dbe5e2; border-radius: 8px; padding: 18px 20px; margin-bottom: 16px; }
+  .row { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+  label { min-width: 88px; color: #475569; font-size: 13px; }
+  input[type=text] { flex: 1; min-width: 280px; padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; }
+  button { padding: 7px 16px; border: none; border-radius: 6px; cursor: pointer; font-size: 13px; background: #e2e8f0; }
+  button.primary { background: #0f766e; color: #fff; }
+  button.primary:disabled { background: #94a3b8; cursor: not-allowed; }
+  button.danger { background: #fee2e2; color: #991b1b; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #e8eeec; font-size: 13px; }
+  th { color: #64748b; font-weight: 600; background: #f8fafc; }
+  .tag { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; }
+  .tag.ok { background: #dcfce7; color: #166534; }
+  .tag.miss { background: #fee2e2; color: #991b1b; }
+  .tag.wait { background: #fef3c7; color: #92400e; }
+  .progress-bar { height: 6px; background: #e2e8f0; border-radius: 3px; overflow: hidden; margin: 4px 0; }
+  .progress-bar > div { height: 100%; background: #0f766e; transition: width .3s; }
+  .stage { font-size: 12px; color: #64748b; }
+  .score { font-size: 26px; font-weight: 700; }
+  .score.good { color: #16a34a; } .score.mid { color: #d97706; } .score.bad { color: #dc2626; }
+  .issues { margin-top: 6px; font-size: 12px; color: #475569; }
+  .issues li { list-style: none; padding: 2px 0; border-bottom: 1px dashed #eef2f1; }
+  .lv { font-weight: 700; margin-right: 6px; }
+  .lv.high { color: #dc2626; } .lv.mid { color: #d97706; }
+  .hidden { display: none; }
+
+  /* 功能选择首页 */
+  #home { text-align: center; padding: 60px 0; }
+  .mode-grid { display: flex; gap: 24px; justify-content: center; margin-top: 32px; }
+  .mode-card { width: 300px; padding: 32px 24px; border: 2px solid #dbe5e2; border-radius: 12px; cursor: pointer; background: #fff; transition: all .15s; }
+  .mode-card:hover { border-color: #0f766e; box-shadow: 0 4px 16px rgba(15,118,110,.12); transform: translateY(-2px); }
+  .mode-card .icon { font-size: 44px; margin-bottom: 12px; }
+  .mode-card b { display: block; font-size: 17px; margin-bottom: 8px; }
+  .mode-card p { font-size: 12px; color: #64748b; }
+  .back-home { margin-bottom: 14px; }
+
+  /* 项目信息 */
+  #projPanel { border-top: 1px dashed #cbd5e1; margin-top: 10px; padding-top: 10px; }
+  #projHeader { cursor: pointer; user-select: none; font-weight: 600; color: #475569; }
+  #projHeader .arr { display: inline-block; transition: transform .2s; margin-right: 6px; }
+  #projHeader.open .arr { transform: rotate(90deg); }
+  #projBody { display: none; margin-top: 12px; padding: 12px; background: #f8fafc; border-radius: 6px; }
+  #projBody.open { display: block; }
+  .proj-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+  .proj-row input { flex: 1; min-width: 160px; padding: 6px 9px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; }
+  #projName { max-width: 160px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>数据库巡检报告生成器</h1>
+  <div class="sub">Oracle 巡检 · Word 报告（本地生成，数据不出网）</div>
+
+  <!-- ============ 首页：功能选择 ============ -->
+  <div id="home">
+    <div class="mode-grid">
+      <div class="mode-card" onclick="goMode('online')">
+        <div class="icon">🔌</div>
+        <b>在线巡检</b>
+        <p>读取 Excel 账号密码，直连数据库采集并生成 Word 巡检报告</p>
+      </div>
+      <div class="mode-card" onclick="goMode('local')">
+        <div class="icon">📂</div>
+        <b>本地整理</b>
+        <p>选择已有 dataCollector 采集目录 / MongoDB 巡检 HTML，批量生成 Word 报告</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 项目信息（公共） ============ -->
+  <div class="card hidden" id="projCard">
+    <div id="projHeader" onclick="toggleProj()"><span class="arr">▶</span> 项目信息 <span id="projSummary" style="font-weight:400;color:#94a3b8;font-size:12px;"></span></div>
+    <div id="projBody">
+      <div class="proj-row">
+        <select id="projSelect" onchange="onProjSelect()" style="flex:1;min-width:140px;padding:6px;border:1px solid #cbd5e1;border-radius:6px;"></select>
+        <button onclick="newProj()">+ 新建项目</button>
+        <button class="danger" onclick="delProj()">删除</button>
+      </div>
+      <div class="proj-row"><label style="min-width:70px">项目名称</label><input id="projName" placeholder="如：济南人社局季度巡检"></div>
+      <div class="proj-row"><label style="min-width:70px">客户公司</label><input id="projClient" placeholder="输入客户公司名称"></div>
+      <div class="proj-row"><label style="min-width:70px">服务公司</label><input id="projVendor" placeholder="输入服务公司名称"></div>
+      <div class="proj-row"><label style="min-width:70px">巡检人员</label><input id="projInspector" placeholder="输入巡检人员姓名"></div>
+      <div class="proj-row"><label style="min-width:70px">审核人员</label><input id="projAuditor" placeholder="封面审阅者（可留空）"></div>
+      <div class="proj-row">
+        <label style="min-width:70px">品牌预设</label>
+        <select id="projBrand" onchange="onBrandChange()" style="flex:1;min-width:180px;padding:6px;border:1px solid #cbd5e1;border-radius:6px;">
+          <option value="">跟随报告模板</option>
+          <option value="advancedata">谨捷数据（内置）</option>
+          <option value="sandata">晟数科技（内置）</option>
+          <option value="custom">自定义 Logo</option>
+        </select>
+        <span style="color:#64748b;font-size:12px">内置品牌会同时替换封面与页头 Logo</span>
+      </div>
+      <div id="customLogoRows">
+        <div class="proj-row">
+          <label style="min-width:70px">封面 Logo</label>
+          <input id="projCoverLogo" readonly placeholder="选择封面 Logo 图片..." style="flex:1;background:#fff;cursor:pointer" onclick="pickLogo('cover')">
+          <button onclick="pickLogo('cover')">选择</button>
+        </div>
+        <div class="proj-row">
+          <label style="min-width:70px">页头 Logo</label>
+          <input id="projHeaderLogo" readonly placeholder="选择页头 Logo 图片..." style="flex:1;background:#fff;cursor:pointer" onclick="pickLogo('header')">
+          <button onclick="pickLogo('header')">选择</button>
+        </div>
+      </div>
+      <div class="proj-row" style="justify-content:flex-end">
+        <button class="primary" onclick="saveProj(false)">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 在线巡检模式 ============ -->
+  <div id="onlineMode" class="hidden">
+    <div class="card">
+      <b>① 巡检目标</b>
+      <div class="row" style="margin-top:8px">
+        <label>账号 Excel</label>
+        <input type="text" id="xlPath" placeholder="五列：IP / 端口 / 实例名 / 账号 / 密码">
+        <button onclick="pickExcel()">选择文件</button>
+        <button class="primary" onclick="loadExcel()">读取</button>
+        <button onclick="probeAll()">测试连接</button>
+      </div>
+      <table id="targetTable" class="hidden">
+        <thead><tr><th style="width:26px"></th><th>IP:端口/实例</th><th>账号</th><th>状态</th><th>库/版本</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="card">
+      <b>② 输出设置</b>
+      <div class="row" style="margin-top:8px">
+        <label>报告模板</label>
+        <input type="text" id="onlineTpl" placeholder="上期报告 docx（格式底版）">
+        <button onclick="pickOnlineTpl()">选择文件</button>
+      </div>
+      <div class="row">
+        <label>输出目录</label>
+        <input type="text" id="onlineOut">
+        <button onclick="openPicker('onlineOut')">浏览</button>
+        <label style="min-width:60px">报告日期</label>
+        <input type="text" id="onlineDate" style="flex:0 0 130px;min-width:130px" placeholder="2026-09-29">
+        <button class="primary" id="onlineGenBtn" onclick="generateOnline()">开始巡检</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 本地整理模式 ============ -->
+  <div id="localMode" class="hidden">
+    <div class="card">
+      <div class="row">
+        <label>巡检根目录</label>
+        <input type="text" id="root" placeholder="例如 E:\...\260929巡检\260929巡检">
+        <button onclick="openPicker('root')">浏览</button>
+        <button class="primary" onclick="scan()">扫描</button>
+      </div>
+    </div>
+    <div class="card hidden" id="scanCard">
+      <b>扫描结果</b>
+      <table id="dbTable">
+        <thead><tr><th style="width:30px"></th><th>数据库</th><th>节点</th><th>模板</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <div class="row" style="margin-top:14px">
+        <label>报告日期</label>
+        <input type="text" id="rdate" style="flex:0 0 130px;min-width:130px" placeholder="2026-09-29">
+        <label style="min-width:60px">输出目录</label>
+        <input type="text" id="outdir" placeholder="默认在根目录下">
+        <button onclick="openPicker('outdir')">浏览</button>
+      </div>
+      <div class="row">
+        <button class="primary" id="genBtn" onclick="generateAll()">生成选中的报告</button>
+        <button onclick="toggleAll()">全选 / 取消全选</button>
+        <span class="stage" id="genState"></span>
+      </div>
+    </div>
+  </div>
+
+  <div id="results"></div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+async function api(url, opts) { const r = await fetch(url, opts); return r.json(); }
+
+// ============ 模式切换 ============
+function goMode(m) {
+  $('home').classList.add('hidden');
+  $('projCard').classList.remove('hidden');
+  $(m === 'online' ? 'onlineMode' : 'localMode').classList.remove('hidden');
+  if (m === 'online') { suggestOnlineOut(); }
+}
+// 顶栏返回首页：点击标题
+document.querySelector('h1').style.cursor = 'pointer';
+document.querySelector('h1').onclick = () => {
+  $('home').classList.remove('hidden');
+  $('projCard').classList.add('hidden');
+  $('onlineMode').classList.add('hidden');
+  $('localMode').classList.add('hidden');
+};
+
+// ============ 项目信息 ============
+function toggleProj() {
+  const h = $('projHeader'), b = $('projBody');
+  h.classList.toggle('open'); b.classList.toggle('open');
+}
+function renderProjSelect() {
+  api('/api/projects').then(d => {
+    const sel = $('projSelect');
+    sel.innerHTML = '';
+    (d.list || []).forEach(p => {
+      const o = document.createElement('option');
+      o.value = p.id; o.textContent = p.name || p.client || p.id;
+      if (p.id === (d.current || {}).id) o.selected = true;
+      sel.appendChild(o);
+    });
+    const cur = d.current || {};
+    $('projName').value = cur.name || ''; $('projClient').value = cur.client || '';
+    $('projVendor').value = cur.vendor || ''; $('projInspector').value = cur.inspector || '';
+    $('projAuditor').value = cur.auditor || '';
+	$('projBrand').value = cur.brand || ((cur.coverLogo || cur.headerLogo || cur.logo) ? 'custom' : '');
+	$('projCoverLogo').value = cur.coverLogo || '';
+	$('projHeaderLogo').value = cur.headerLogo || cur.logo || '';
+	updateLogoRows();
+    $('projSummary').textContent = cur.client ? `　${cur.client} · ${cur.inspector || ''}` : '　（未配置）';
+  });
+}
+function onProjSelect() { api('/api/projects', {method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({id: $('projSelect').value})}).then(renderProjSelect); }
+function newProj() {
+  $('projName').value = ''; $('projClient').value = ''; $('projVendor').value = '';
+	$('projInspector').value = ''; $('projAuditor').value = ''; $('projBrand').value = '';
+	$('projCoverLogo').value = ''; $('projHeaderLogo').value = ''; updateLogoRows();
+  // 注入"(新项目)"空值选项并选中——保存时提交空 id 触发后端新建而非覆盖
+  const sel = $('projSelect');
+  let opt = sel.querySelector('option[value=""]');
+  if (!opt) {
+    opt = document.createElement('option');
+    opt.value = ''; opt.textContent = '(新项目)';
+    sel.insertBefore(opt, sel.firstChild);
+  }
+  sel.value = '';
+  $('projName').focus();
+}
+function delProj() {
+  const id = $('projSelect').value; if (!id) return;
+  if (!confirm('删除当前项目信息？')) return;
+  api('/api/projects', {method:'DELETE', headers:{'Content-Type':'application/json'}, body: JSON.stringify({id})}).then(renderProjSelect);
+}
+function saveProj(silent) {
+  const id = $('projSelect').value;
+  return api('/api/projects', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({
+    id, name: $('projName').value, client: $('projClient').value,
+	vendor: $('projVendor').value, inspector: $('projInspector').value, auditor: $('projAuditor').value,
+	brand: $('projBrand').value, coverLogo: $('projCoverLogo').value, headerLogo: $('projHeaderLogo').value
+  })}).then(() => {
+    renderProjSelect();
+    if (!silent) toast('已保存');
+  });
+}
+function onBrandChange() {
+  const brand = $('projBrand').value;
+  const vendor = {advancedata: '谨捷数据', sandata: '晟数科技'}[brand];
+  if (vendor) $('projVendor').value = vendor;
+  updateLogoRows();
+}
+function updateLogoRows() {
+  const custom = $('projBrand').value === 'custom';
+  $('customLogoRows').style.display = custom ? 'block' : 'none';
+}
+function pickLogo(kind) {
+  api('/api/pickfile?filter=' + encodeURIComponent('PNG 图片|*.png')).then(d => {
+    if (!d.path) return;
+    $(kind === 'cover' ? 'projCoverLogo' : 'projHeaderLogo').value = d.path;
+    $('projBrand').value = 'custom'; updateLogoRows();
+  });
+}
+function toast(msg) { const t = document.createElement('div'); t.textContent = msg; t.style.cssText = 'position:fixed;top:18px;right:18px;background:#0f766e;color:#fff;padding:8px 18px;border-radius:6px;z-index:99'; document.body.appendChild(t); setTimeout(() => t.remove(), 2200); }
+
+// ============ 在线模式 ============
+let TARGETS = [];
+function pickExcel() {
+  api('/api/pickfile?filter=' + encodeURIComponent('Excel 文件|*.xlsx;*.xls')).then(d => { if (d.path) { $('xlPath').value = d.path; loadExcel(); } });
+}
+function pickOnlineTpl() {
+  api('/api/pickfile?filter=' + encodeURIComponent('Word 文档|*.docx')).then(d => { if (d.path) $('onlineTpl').value = d.path; });
+}
+function suggestOnlineOut() {
+  if (!$('onlineDate').value) { const d = new Date(); $('onlineDate').value = d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); }
+}
+function loadExcel() {
+  const p = $('xlPath').value.trim();
+  if (!p) { alert('请先选择 Excel 文件'); return; }
+  api('/api/excel', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({path: p})}).then(d => {
+    if (d.error) { alert(d.error); return; }
+    TARGETS = d.targets || [];
+    renderTargets();
+    if (!$('onlineOut').value) $('onlineOut').value = p.replace(/\\[^\\]+$/, '') + '\\巡检报告';
+  });
+}
+function renderTargets() {
+  const tb = $('targetTable').querySelector('tbody');
+  tb.innerHTML = '';
+  TARGETS.forEach((t, i) => {
+    const tr = document.createElement('tr');
+    const st = t.reachable ? `<span class="tag ok">已连接</span>` : (t.error ? `<span class="tag miss" title="${t.error}">${t.error.slice(0,18)}</span>` : `<span class="tag wait">未测试</span>`);
+    tr.innerHTML = `<td><input type="checkbox" data-i="${i}" checked></td>` +
+      `<td>${t.ip}:${t.port}/${t.service}</td><td>${t.username}</td>` +
+      `<td>${st}</td><td>${t.dbName || ''} ${t.version ? t.version.slice(0, 28) : ''}</td>`;
+    tb.appendChild(tr);
+  });
+  $('targetTable').classList.remove('hidden');
+}
+function probeAll() {
+  const boxes = [...document.querySelectorAll('#targetTable input:checked')];
+  boxes.forEach(b => {
+    const t = TARGETS[+b.dataset.i];
+    const tb = $('targetTable').querySelector('tbody');
+    tb.children[+b.dataset.i].cells[3].innerHTML = '<span class="tag wait">探测中...</span>';
+    api('/api/probe', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(t)}).then(d => {
+      TARGETS[+b.dataset.i] = d; renderTargets();
+    });
+  });
+}
+async function generateOnline() {
+  const sel = [...document.querySelectorAll('#targetTable input:checked')].map(x => TARGETS[+x.dataset.i]);
+  if (!sel.length) { alert('请至少勾选一个目标'); return; }
+  const tpl = $('onlineTpl').value.trim(), out = $('onlineOut').value.trim(), rdate = $('onlineDate').value.trim();
+  if (!tpl || !out) { alert('请设置报告模板与输出目录'); return; }
+  await saveProj(true);
+  // 文件名跟随项目（同离线模式）
+  const cur = await api('/api/projects').then(d => d.current || {}).catch(() => ({}));
+  const baseName = (cur.name || cur.client || '数据库巡检报告').trim() || '数据库巡检报告';
+  const btn = $('onlineGenBtn'); btn.disabled = true;
+  for (const t of sel) {
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML = `<b>${t.ip}/${t.service}</b><div class="progress-bar"><div style="width:0%"></div></div><div class="stage">连接中...</div>`;
+    $('results').prepend(card);
+    const bar = card.querySelector('.progress-bar > div'), stageEl = card.querySelector('.stage');
+    await new Promise(resolve => {
+      fetch('/api/generate_online', { method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ target: t, template: tpl, output: `${out}\\${baseName}_${t.service}_${(rdate||'').replace(/-/g,'')}.docx`, reportDate: rdate })
+      }).then(r => {
+        const reader = r.body.getReader(), dec = new TextDecoder();
+        let buf = '';
+        const pump = () => reader.read().then(({done, value}) => {
+          if (done) { resolve(); return; }
+          buf += dec.decode(value);
+          let idx;
+          while ((idx = buf.indexOf('\n\n')) >= 0) {
+            const chunk = buf.slice(0, idx); buf = buf.slice(idx + 2);
+            if (!chunk.startsWith('data: ')) continue;
+            try {
+              const ev = JSON.parse(chunk.slice(6));
+              if (ev.stage && ev.pct !== undefined) { bar.style.width = ev.pct + '%'; stageEl.textContent = ev.stage + ' ' + ev.pct + '%'; }
+              if (ev.stage === 'done') renderOnlineResult(card, ev.result, t);
+            } catch (e) {}
+          }
+          pump();
+        });
+        pump();
+      });
+    });
+  }
+  btn.disabled = false;
+}
+function renderOnlineResult(card, r, t) {
+  if (!r || !r.success) {
+    card.innerHTML = `<b style="color:#dc2626">${t.ip}/${t.service} 失败</b><div class="issues">${(r&&r.error)||'未知错误'}</div>`;
+    return;
+  }
+  const h = r.health, cls = h >= 80 ? 'good' : h >= 60 ? 'mid' : 'bad';
+  const issues = (r.issues||[]).map(i => `<li><span class="lv ${i.level==='高'?'high':'mid'}">[${i.level}]</span>${i.desc}</li>`).join('');
+  const notes = (r.notes||[]).length ? `<div class="stage" style="margin-top:6px;color:#94a3b8">采集备注：${r.notes.slice(0,2).join('；')}</div>` : '';
+  card.innerHTML = `<div class="row" style="justify-content:space-between">
+      <div><b>${r.db_info.dbname || t.service}</b> <span class="stage">${r.db_info.version || ''} · ${r.routed}/${r.totalSlots} 图位</span></div>
+      <div style="text-align:right"><span class="score ${cls}">${h}</span>
+      <div class="stage">严重 ${r.critical} · 警告 ${r.warning}</div></div></div>
+    <ul class="issues">${issues}</ul>${notes}
+    <div class="row" style="margin-top:10px">
+      <button onclick="openPath('${(r.output||'').replace(/\\/g,'\\\\')}')">打开报告</button>
+    </div>`;
+}
+
+// ============ 本地模式（沿用原有逻辑） ============
+let DBS = [], pickTarget = null, pickPath = '';
+async function openPicker(target) {
+  const cur = $(target).value.trim();
+  const btn = event && event.target;
+  if (btn) { btn.disabled = true; btn.textContent = '正在打开选择框...'; }
+  try {
+    const d = await api('/api/pickdir?start=' + encodeURIComponent(cur));
+    if (d.path) $(target).value = d.path;
+  } catch (e) {}
+  if (btn) { btn.disabled = false; btn.textContent = '浏览'; }
+}
+async function scan() {
+  const root = $('root').value.trim();
+  if (!root) { alert('请输入或浏览选择巡检根目录'); return; }
+  const d = await api('/api/scan', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({root}) });
+  if (d.error) { alert(d.error); return; }
+  DBS = d.dbs || [];
+	if (d.warnings && d.warnings.length) {
+	  alert('扫描提示：\n' + d.warnings.join('\n'));
+	}
+  const tb = $('dbTable').querySelector('tbody');
+  tb.innerHTML = '';
+  DBS.forEach((db, i) => {
+    const tr = document.createElement('tr');
+    const tplOk = db.hasMongo ? 'mongo' : (db.template ? 'ok' : 'miss');
+    const tplTxt = db.hasMongo ? 'Mongo HTML×' + db.mongoHtml.length : (db.template ? db.template.split('\\').pop() : '未找到模板');
+    tr.innerHTML = `<td><input type="checkbox" data-i="${i}" ${tplOk==='ok'?'checked':''} ${tplOk==='mongo'?'disabled':''}></td>` +
+      `<td><b>${db.key}</b></td><td>${db.hasMongo ? (db.mongoHtml||[]).length + ' 台' : (db.nodeDirs||[]).length + ' 节点'}</td>` +
+      `<td><span class="tag ${tplOk}">${tplTxt}</span></td>`;
+    tb.appendChild(tr);
+  });
+  $('scanCard').classList.remove('hidden');
+  if (d.reportDate && !$('rdate').value) $('rdate').value = d.reportDate;
+  if (!$('outdir').value) $('outdir').value = root + '\\生成报告';
+}
+function toggleAll() {
+  const boxes = [...document.querySelectorAll('#dbTable input[type=checkbox]:not(:disabled)')];
+  const all = boxes.every(b => b.checked);
+  boxes.forEach(b => b.checked = !all);
+}
+async function generateAll() {
+  const sel = [...document.querySelectorAll('#dbTable input:checked')].map(x => DBS[+x.dataset.i]);
+  if (!sel.length) { alert('请至少勾选一个数据库'); return; }
+  const rdate = $('rdate').value.trim(), outdir = $('outdir').value.trim();
+  await saveProj(true);
+  // 输出文件名跟随项目：项目名称/客户名（取自当前项目），回落通用名；多库同批用库名区分
+  const cur = await api('/api/projects').then(d => d.current || {}).catch(() => ({}));
+  const baseName = (cur.name || cur.client || '数据库巡检报告').trim() || '数据库巡检报告';
+  const btn = $('genBtn'); btn.disabled = true;
+  const state = $('genState');
+  for (const db of sel) {
+    if (db.hasMongo) continue;
+    state.textContent = `正在生成 ${db.key} ...`;
+    const suffix = (rdate||'').replace(/-/g,'');
+    const multi = sel.filter(x => !x.hasMongo).length > 1;
+    const out = `${outdir}\\${baseName}${multi ? '_' + db.key : ''}${suffix ? '_' + suffix : ''}.docx`;
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML = `<b>${db.key}</b><div class="progress-bar"><div style="width:0%"></div></div><div class="stage">准备中</div>`;
+    $('results').prepend(card);
+    const bar = card.querySelector('.progress-bar > div'), stageEl = card.querySelector('.stage');
+    await new Promise(resolve => {
+      fetch('/api/generate', { method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ node1: db.nodeDirs[0], node2: db.nodeDirs[1]||'', template: db.template, output: out, reportDate: rdate })
+      }).then(r => {
+        const reader = r.body.getReader(), dec = new TextDecoder();
+        let buf = '';
+        const pump = () => reader.read().then(({done, value}) => {
+          if (done) { resolve(); return; }
+          buf += dec.decode(value);
+          let idx;
+          while ((idx = buf.indexOf('\n\n')) >= 0) {
+            const chunk = buf.slice(0, idx); buf = buf.slice(idx + 2);
+            if (!chunk.startsWith('data: ')) continue;
+            try {
+              const ev = JSON.parse(chunk.slice(6));
+              if (ev.stage && ev.pct !== undefined) { bar.style.width = ev.pct + '%'; stageEl.textContent = ev.stage + ' ' + ev.pct + '%'; }
+              if (ev.stage === 'done') renderResult(card, ev.result, out, db.key);
+            } catch (e) {}
+          }
+          pump();
+        });
+        pump();
+      });
+    });
+  }
+  btn.disabled = false;
+  state.textContent = '全部完成';
+}
+function renderResult(card, r, out, key) {
+  if (!r || !r.success) {
+    card.innerHTML = `<b style="color:#dc2626">${key || ''} 生成失败</b><div class="issues">${(r&&r.error)||'未知错误'}</div>`;
+    return;
+  }
+  const h = r.health, cls = h >= 80 ? 'good' : h >= 60 ? 'mid' : 'bad';
+  const issues = (r.issues||[]).map(i => `<li><span class="lv ${i.level==='高'?'high':'mid'}">[${i.level}]</span>${i.desc}</li>`).join('');
+  card.innerHTML = `<div class="row" style="justify-content:space-between">
+      <div><b>${key || r.db_info.dbname}</b> <span class="stage">${r.db_info.dbname} ${r.db_info.version}</span></div>
+      <div style="text-align:right"><span class="score ${cls}">${h}</span>
+      <div class="stage">严重 ${r.critical} · 警告 ${r.warning} · 图位 ${r.routed}/${r.totalSlots}</div></div></div>
+    ${(r.projectApplied&&r.projectApplied.length)?`<div class="stage" style="margin-top:4px">封面注入: ${r.projectApplied.join(' · ')}</div>`:''}
+    <ul class="issues">${issues}</ul>
+    <div class="row" style="margin-top:10px">
+      <button onclick="openPath('${out.replace(/\\/g,'\\\\')}')">打开报告</button>
+      <button onclick="openPath('${out.replace(/\\/g,'\\\\').replace(/\\\\[^\\\\]+$/,'')}')">打开目录</button>
+    </div>`;
+}
+async function openPath(p) { await api('/api/open?path=' + encodeURIComponent(p)); }
+
+// 初始加载项目
+renderProjSelect();
+</script>
+</body>
+</html>

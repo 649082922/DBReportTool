@@ -1,0 +1,14 @@
+# 编译产物
+engine-go/dbrt.exe
+engine-go/dbrt-garbled.exe
+engine-go/dist/
+engine-go/build/
+
+# 运行时数据（含客户/项目信息，不入库）
+engine-go/projects.json
+
+# 临时文件
+*.log
+*.tmp
+__pycache__/
+engine-go/cmd/

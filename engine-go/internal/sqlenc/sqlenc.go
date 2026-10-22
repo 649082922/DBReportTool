@@ -1,0 +1,92 @@
+// SQL 密文表（verify/make_sqlenc.py 由 verify/sql_plain.json 生成，勿手改密文）。
+// 防反编译方案③：源码可读（明文在 sql_plain.json），二进制里 SQL 密文存储、运行时解码。
+package sqlenc
+
+import (
+	"encoding/base64"
+	"sync"
+)
+
+var xorKey = []byte{90, 89, 88, 87, 86, 85, 84, 83, 82, 81, 80, 79, 78, 77, 76, 75, 74, 73, 72, 71, 70, 69, 68, 67, 66, 65, 64, 63, 62, 61, 60, 59, 90, 89, 88, 87, 86, 85, 84, 83, 82, 81, 80, 79, 78, 77, 76, 75, 74, 73, 72, 71, 70, 69, 68, 67, 66, 65, 64, 63, 62, 61, 60, 59}
+
+var sqlCipher = map[string]string{
+	// s01: SELECT banner FROM v$version
+	"s01": "CRwUEhUBdDEzPz4qPG0KGQUEaDFiMyExMSgvUQ==",
+	// s02: SELECT d.name, i.host_name, i.instance_name, i.version, i.pa
+	"s02": "CRwUEhUBdDd8PzEiK2FsImQhJzQyGioiLyRsH1cTVVUpLTk5NTALPTM8NWNuJGI9Lzs7LikraGMrbzBeTFxQVz81dHcyezsjNz8PIiEpKUFDQA4VCQhkNWYlIUtfX11IP3k8e3YjcDo8IiQuIC4payNpHw8DFwFjEA4XcWtwHAZ6aA==",
+	// s03: SELECT name, value, default_value FROM v$parameter ORDER BY
+	"s03": "CRwUEhUBdD0zPDVjbjstJz8sZGciICIiNy00YEhcUE4/eR4FGRh0JXYhMT0vICk/LztoCBQBARFiAxkfUFxRXg==",
+	// s04: SELECT parameter, value FROM nls_database_parameters ORDER B
+	"s04": "CRwUEhUBdCMzIzEiKzkpOWZpPiYqMCFjBBMPch5TUEgFPTkjNzc1IDcOIC48LCEuPiw6NGYKFgcHE2B9Zx1MWig4NTIiMCY=",
+	// s05: SELECT value FROM v$parameter WHERE name = 'control_files'
+	"s05": "CRwUEhUBdCUzPSUqbgseBAdpPmM2JDYiLyQ0Wkwda3MfCx13ODQ5NnJscGgtIiI/OCYkGCAsKCYxZg==",
+	// s06: SELECT i.instance_name, i.host_name, i.status, d.log_mode, d
+	"s06": "CRwUEhUBdDp8OD48OiwiKC8WJiYrIGhjK28oUE1JY1U7ND17djx6ICYwJDo9YWwvZCUnIBkoKycnbWBbEFldTzs7OSQzCiY8PjRaRkcLHgQHaT5jLys3NyMvI1oeVBAbLH08NiI0NjIhNHAr",
+	// s07: SELECT l.group#, l.thread#, f.member, l.status, l.bytes/1024
+	"s07": "CRwUEhUBdD98NiIgOz1vZ2olZjMuNyEiJmJsH1gTUV43Oz0lenU4fSElMTs7PmBrJmcqPjIgN2xzcXILEQwMCW51eDt4NCYwOjgmKipHRUIMGwcKZjNgLy0mYFMed3NyFHkuczo6MzU7PTVvKG0DBWolZiA0KjEzYWF9H1gTW0k1LCh0dhoGFxcDcA0XbSBlPiE6IichZ29iLW5YTFJJS3k=",
+	// s08: SELECT TO_CHAR(current_scn) FROM v$database
+	"s08": "CRwUEhUBdAcdDhMHDx9kKD87OiIoMRswIS9pH3hvc3Z6L3wzNyE1MTMiNQ==",
+	// s09: SELECT TO_CHAR(systimestamp, 'YYYY-MM-DD HH24:MI:SS') FROM d
+	"s09": "CRwUEhUBdAcdDhMHDx9kODM6PC4rIDc3IywwEx4aZWIDAHUaG3gQF3IZGH16dwECcBobYG9lAhENDGBbS1xQ",
+	// s10: SELECT ROUND(MAX(scn)/3600, 1) FROM (
+	"s10": "CRwUEhUBdAEdBB4LZgANE2I6Kylvand1cnFsHw8UHH0IFhV3fl9dWgEUHAoNGWxjGQwEAgURZCA3MzJaUEljSDk3eBEEGhlzJHU0LjosLio5LGFna2UIAgVpI0pMT1lVLgYrNDh8dBwEFAJvZgIeDw8baAUfZTctIzEfVloUHHoJeTw+MDMLIzcjDyc8bQoZBQRob0xMTUoRBAx6fWkcSDQ4KAg/MXhzegIVAwsOGGspPDo1IyswHDEiLh94b3N2ei98MzchNTEzIjVmbgwfayk8OjUjKzAcMSIuH3hvc3Z6PTo2CT09ICYOIyEvPT8jJT1oEA4AFgZiEw9ocGhxG2ZkeGV/fA==",
+	// s11: WITH files AS (
+	"s11": "UA4RAx51Mjo+NCNvDx5sY0BpaBQDCQEAFmEmEUpcXlc/Kig2NTALPTM8NWNEbWxramloZ2ZlFxYPaSYRXERIXilwd2ZmYWxmZWdwDh1tLScmFiUlak9kY2JhYB8eHRxoDxRwFBcGEXMFGRUBbitiKj89JyI+MSEtMSgiU1sAG2IfCn93Ah0RHXIWAgoPGQkYHmEuaSskPCE7NSVMEh1aFTggLDIlfHQWHgIVbyhjLjI+LDtnAwsAam1wcAsGCAsNehgLdzs0LAw/M1pvbm1sDRgGBWciJyUcJiA0XmFbVVc/KngxdhIGHAcBcA0XbSplPigqKyM2NCIhJB9RX1BZEnZTPiUzMHQSAXF4RW5tHw4GDAsTZjElIS4kM09fXllkNDg1Mnp1BwYfeTI2Oig/YmV4eHN+cHN1YgATH1hPWV4FNDp3EAcbHnI1Mi4RKz4uLxY7NycmIWMFEw9qbh1+YnotOTU6MCcjMzI1ECAsIS5jQxsCCgAHF2I1MxFQXFFednksJHg0OD8NPDJjbjk/ZScoMBgrJ2hjDBcMF1hPEl0oPD0IOzd4Y3t9Wm9ubWxramkaCBMLAGsMFwwXWE8SXSg8PQg7N3hje34eGgIBBQ1iPTtpKyQ8HC8jbA8XFw0LanV4Z39fdHMUAx8CbislJy86aDM1ZQgGBBVgdXF0chs8Kz0ydjMmcx0fcDs9YyIqJyxoemYjNm02ICJTW05MWjk8Bzk3ODFzHQMUChxtDhJqf2Rndw==",
+	// s12: SELECT tablespace_name, file_name, bytes/1048576, status, au
+	"s12": "CRwUEhUBdCczMzwqPT0tKC8WJiYrIGhjJCgsWmFTXVY/dXg1LyExIH1gYHt2eHt9Zmk7MycxMTBuYSFKSlJZQy48NiQ/Nzg2fltZRgoIDwQODGAmMzErJjo1JVFNVF5XP3V/DhMGc39yPDE3LDQ4LjlmeXdyfXF0dG1gXUdJWUh1aGhjbmBjZXtbWUYIHwMGai0qJhkhJTcjHiZWUlhPGxULHBIEdRYKciUxLSIoPzsrKi0YKCQpJm5hJlZSWGNSPg==",
+	// s13: SELECT i.instance_name, p.name, p.value
+	"s13": "CRwUEhUBdDp8OD48OiwiKC8WJiYrIGhjMm8uXlNYEBsqdy42OiAxWVtYFh0BAGwsPG04JjQkKSY2JDIfTh12dBMXeDAgcT09ISUxIS0obCJqBgZnNmstLTE1H1ZaHQEbM3cxOSUhCzo2W1lGGQUJGQ9pOGkoJCkmYggOHxYaSVU+Ngc6Nzs1NDc8NSE6amBsPycsKBk3ITcnLzRWUVMbF30sNjM5CiAyMD01PD4sLy5tYGgIFAEBEWIDGR8PERwJ",
+	// s14: SELECT usn.name, s.gets, s.waits,
+	"s14": "CRwUEhUBdCYhP34hLyApZ2o6ZiAjMTdvYjJuSF9USEh2U1FeBBoBHRZ5I2EpKDg4ZQcdCwoMAmsxbydaSk4XSHQuOT4iJnhje3thf35hbHljQ0FOABcLDmI3ZE1RUVBILjgsdyV1HhwbH3A5aj8jJyYnKSojZTEwLGEPcR5OEk4pN3hqdiAnPXwkIyFuAh4PDxtoBR9lN201IClLTR14fgka",
+	// s15: SELECT i.instance_name, r.name, r.status, s.rssize/1048576,
+	"s15": "CRwUEhUBdDp8OD48OiwiKC8WJiYrIGhjMG8uXlNYEBsodysjNyEhIH5xI2E8Pj8iMCxndnZxfHZ1d2wfTRNZQy48NiMleXQgfCI4PScjJzhmaTtpMTclMzFLSTZ4b3N2ei98JTk5OCAmMCRvPW0GBAMHaDFiNysvLi8hUlsdThsVF3gkeCAnPXJscD1gOD8lQEBBBBQKFxBiCw92cB0UaB8VHRQCdT09ISUxIS0oEyUrJC1nABcLDmI3ZFZQTkhaNDo9fnY8dBwAFRUdbg8VazhnJiYrIA==",
+	// s16: SELECT bs_key, backup_type, device_type,
+	"s16": "CRwUEhUBdDEhDjsqN2FsKSsqIzI2GjA6MiRsH1pYSlI5PAcjLyUxf1hYWRsBEg8DCxtgNDIkNjcdNSlSWxEcHAMAAQ57GBl+FhVwBwZ/eHEHAHIUFWJtb2IVD2B9dX1pcjo3OiY5MSc7Pj4QOiQhLmZpbx4fHB1uDwxte3oddHNobWIaH28HAHV4fEVHRCknKzk7IiIaNyYhLi5bTREcTzs+Ul5fEwYcH3EmaywsLyA/ORc0IzFkDBAFBW0ef2UbKS05JSIKIDo/NHALCx4P",
+	// s17: SELECT name, value FROM v$rman_configuration ORDER BY name
+	"s17": "CRwUEhUBdD0zPDVjbjstJz8saAEUCgljNGUyUl9TY1g1Nz4+MSAmMiY4PyFuAh4PDxtoBR9lKiIvJA==",
+	// s18: SELECT owner, object_name, object_type, status FROM dba_obje
+	"s18": "CRwUEhUBdDwlPzU9Ym0jKSAsKzMZKyUuJ21gUFxXWVguBiwuJjB4cyElMTs7PmwNGAYFZyInJRwtIypaXUlPMVNQDx8TBxFzISUxOzs+bHZqbgEJEAQICgZmYHBseXlpehsBdzkiOjYgfXAgLCcpKD4WJiYrIA==",
+	// s19: SELECT owner, segment_name, segment_type, bytes/1048576
+	"s19": "CRwUEhUBdDwlPzU9Ym0/Li0kLSkyGioiLyRsH01YW1Y/NywIIiwkNn5xMjY6KD9ke3l8f3NycklLSAZtcXAcXzg4ByQzMjk2PCUjbxkFCRkPaTwmJCkhMDIgI1phU11WP3lld3EGDQAGFB1obgwCD2omPykjN2QNDRVgdnAdFBwJAAtwenIHCgEFFQJpZEZCQwYaAwMXZAEbYSJGSlhPGx4cCxQ=",
+	// s20: SELECT owner, segment_name, partition_name, segment_type, ta
+	"s20": "CRwUEhUBdDwlPzU9Ym0/Li0kLSkyGioiLyRsH05cTk8zLTE4OAo6Mj80fG89KCsmLyc8GDI8NCZuYTReXFFZSCo4OzIJOzU+N31aRkcvNT8vOmd2dnF8dnV3bB9bRUheNC0rdxAHGx5yNTIuET4pLCcsJjM1ZQsRBgQSH3xkHFkjLT0kdhERABFxFgoaDgRrDAAaFBJldXNiEw9obR1zdRYA",
+	// s21: SELECT * FROM (SELECT owner, segment_name, partition_name, s
+	"s21": "CRwUEhUBdHlyFwIAA21kGA8FDQQSZSs0LCQyEx5OWVw3PDYjCTs1Pjd9cD8vPzgiPiAnKRkrJS4nbWBMW1pRXjQtByMvJTF/WFhZRjosLicvOjgmJSAbLSMsJRMeX0VPPyp3ZmZhbGZlZ3xvKzU4LiQ9O2cAFwsOYiUiXmFOWVw3PDYjJXUbARYUAm8MFGwpMz0tNGYBARABaGBodnhufnoLFwAYABlzbmxwfn4=",
+	// s22: SELECT TO_CHAR(completion_time, 'MM/DD'), TO_CHAR(completion
+	"s22": "CRwUEhUBdAcdDhMHDx9kKCUkOCsjMS0sLB40VlNYEBt9FBV4EhFzen5xBAARDgQKGGErKCs1KCY2KC9RYUlVVj91eHAeHWZndXh8bw0CGQUeYWJuTExNBRAODR9IGV1JOTExITMxCz89NlpGRxoEDhgMaCQpKDQvJzUpUFBiSFI3PHhpdgYNABYQBApuYGx/emkJCQJlNzcjLyRdR2JYXikteGp2chocdVtZRgkfAx4aaQoeZhELHAEJAW0WXlNWKjU9Iz86OgwmOD0qYm1rBgdmDANhbGhjFg4ffHZ8bhM5NjUnOjAgOj0/DzsnIClnam4AD3RxY2pISElwbHl5aXobAXdneXRh",
+	// s23: SELECT TO_CHAR(s.end_interval_time, 'MM/DD'), w.event_name,
+	"s23": "UAodGxMWAHMGHg8MBgweYzlnLSkiGi0tNiQySV9RY08zND17dnIZHn0VFGhnYWw8ZCw+IigxGy0jLCUTHm9zbhQdcAQDGHwkfCU5IisSOyojPS0jGSgtIDAuaRAPDQwLamloflx1dBUAHh1vZh4JBw8KHGc1KyUzHSgkEx5UUkguODY0Mwo6Jj8zNT1ibSk9Lyc8GCgkKSZuS2AfHh0cG3p5eHd2dXRzchIRHAttGwMPB2gzLyghHDUgKUtbWWNWMzoqOHZrdB8TFng7JyApFD0oITMjIRsuKyIyUBcdc20fC3h/BhQGBxsFGQAAbQ4SaiAmNDIkKiAnHi5KU19ZSXZ5PSEzOyAMPDA9Km4CHg8PG2gFH2U3LSMxH1ZaFDYbenl4d3Z1dHNycXBvbm1sa2ppaBMOAApjNigtWmFKXVIuPDwIOzw3IT1xfW8CDAtjPiAlIhkyJSo2JCRgU1RfSTVweBgAEAZzegERHRoEGAIFB2gFH2UtLTE1IVFdWGNVLzQ6MiR5dDYkND47ESMtJi9pBxUCABZjABhgTFBcTGQzPXF3ExkHFnJhcAoACWw/IyQtGDEkLTcnJR9SV15OVFB5eHd2dXRzcnFwCRwCAWsuKykYLiw3Nx0yOUxKWFFkPy89OSJ1AxsXAxVvOSwlPxUqJCY1NmR/fGFndlpRWRxzeS9ddnUeHBsfcCssLBMjIzo8GDUrJTMxKS9LHk4cdBR5L3klOzUjDTg0b3NtP2U5Jyk3GSwgYwMPBB9JE1VVKS05OTUwCz0nPDIqPG1xazlnISk1MSUtISQfUUtQXl4oU3gQBBoBA3ITCW8aAhMIAggabzVrIS0mHilRSlhOTTs1ByM/ODF/cnYdAmEJCGxjZWgwaCAyJiw1H1FfUFkxehYKExMHdBELcWFjbn5sDw8aCw==",
+	// s24: SELECT TO_CHAR(s.end_interval_time, 'YYYY-MM-DD HH24:MI'),
+	"s24": "UAodGxMWAHMGHg8MBgweYzlnLSkiGi0tNiQySV9RY08zND17dnINCgsIfQIDYAgPagEAdXJ/CQplaGw1Hh0cG3p5eBoXDXwQEwIVbxkFCQVqJGY0MiQwHCwgLVoDGnh5ei0xOjNydAcaFB5vI2MoLiY9KWcDCwBqbXBwDw4NDAt2U3h3dnV0c3IcERdmDg0YD2kfDwMLZC5sMjReSmJSWjc8ZXAlMCcgOz4+byIiKyIpKCRnNCAlJzFmYGt2eHIbN3c8MjohNXMXHxRmYkdsa2ppaGdmCAUbagIBbHsda3MfF3g6eCYgMiYOPi4jKHFsOiExNC8mJS9iMyVeWh1IVC44NHc0LCA2IXZwGwYIAmsnZywiKjElYwcPBBYRDAwJblN4dxAHGx5yeQMKAggPH2o6JiY2Gi0nbmEpUU1JXVU5PAc5Izg2NiB9cDw6LDgUJCglImpPZGNiYWAfHh0cG3p5eHd2FhUAF3EHBwsDbD0rJT0iZmhkDwMGaElfUUlec3kXARMHdHsCEAIbBxkFBARpCh5mLCowNiAuXFtiUk43Oz0lenUnJzMlDyEvIClrBRsMAhRlBhpiMi5eTmJVX3N5ZndmX3RzcnFwb25tbGtqaWhnZmVkY2JhFHd7cxxNOzUtMnZ4dB8TFng5LyE5LmNpBxEDF2RrEgASa3dpdXQUeRoOdjw6ICYwPiwrEiI+JystNWplNzcjNR9RX1BZGxULHBIEdRYKciI+Lj4SJS9jaQ0LFQBkc2IEDnseWVlXLjhSd3Z1dHNycXBvbgseBAdpLCUnGiwqMTUfTEdOT087LXgAHhAGFnIiJC46EiIqJyxoDghlbGQGA2BLV1BZHHZ+KzIlJj08PHE8ICkkLyomaToiJyE3ZG5mMFdHTlVYOzV4JTM0MHMmPiQuIm0uMj4sO2BvbGQuSGFgdXF0chs+OzkIPjwnJw0iPi4+PiQkPmk7ZwkLZC5sMi5eTmJVX3pkeCR4JjoyIg45K24MAg9qJGYuKDYwIiwiJWBQSFFZPyt4anYmejo8IiQuIC4pFCQ8JSUjN05jBRMPam4dfmJ6DRcIFR0VAXoifiogKRMiJD0tNTAkKBw2KC1aEh0bYgMAAXobGHkXFnEYB3x5dgYDbmFnCRcABhBhAmYeDA==",
+	// probe01: SELECT banner FROM v$version WHERE ROWNUM = 1
+	"probe01": "CRwUEhUBdDEzPz4qPG0KGQUEaDFiMyExMSgvUR5qdH4IHHgFGQIaBh9xbW9/",
+	// probe02: SELECT name FROM v$database
+	"probe02": "CRwUEhUBdD0zPDVvCB8DBmo/bCMnMSUhIzIl",
+}
+
+var (
+	once  sync.Once
+	plain map[string]string
+)
+
+func decode(c string) string {
+	b, err := base64.StdEncoding.DecodeString(c)
+	if err != nil {
+		return ""
+	}
+	for i := range b {
+		b[i] ^= xorKey[i%len(xorKey)]
+	}
+	return string(b)
+}
+
+// QS 按 id 取 SQL 明文。
+func QS(id string) string {
+	once.Do(func() {
+		plain = make(map[string]string, len(sqlCipher))
+		for k, v := range sqlCipher {
+			plain[k] = decode(v)
+		}
+	})
+	return plain[id]
+}
