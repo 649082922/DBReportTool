@@ -128,12 +128,16 @@ func apiLs(w http.ResponseWriter, r *http.Request) {
 // ---- /api/scan：扫描巡检根目录 -> 库清单 ----
 
 type scannedDB struct {
-	Key       string   `json:"key"`               // 业务库名（用于匹配模板）
-	AltKeys   []string `json:"altKeys,omitempty"` // 备用名（如压缩包别名），模板匹配兜底
-	NodeDirs  []string `json:"nodeDirs"`          // 节点采集目录（绝对路径）
-	Template  string   `json:"template"`          // 自动匹配到的模板
-	HasMongo  bool     `json:"hasMongo"`
-	MongoHtml []string `json:"mongoHtml"` // MongoDB 巡检 HTML
+	Key         string   `json:"key"`               // 业务库名（用于匹配模板）
+	DBType      string   `json:"dbType"`            // Oracle、MySQL、DM8 等数据库类型
+	SourceKind  string   `json:"sourceKind"`        // collector 或 html
+	AltKeys     []string `json:"altKeys,omitempty"` // 备用名（如压缩包别名），模板匹配兜底
+	NodeDirs    []string `json:"nodeDirs"`          // Oracle 节点采集目录（绝对路径）
+	HTMLFiles   []string `json:"htmlFiles"`         // 独立数据库巡检 HTML（绝对路径）
+	Template    string   `json:"template"`          // 自动匹配到的模板
+	CanGenerate bool     `json:"canGenerate"`       // 当前是否已有对应的 Word 生成引擎
+	HasMongo    bool     `json:"hasMongo"`
+	MongoHtml   []string `json:"mongoHtml"` // 兼容旧版 MongoDB 扫描结果
 }
 
 func apiScan(w http.ResponseWriter, r *http.Request) {
@@ -178,6 +182,8 @@ func apiGenerate(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Node1      string `json:"node1"`
 		Node2      string `json:"node2"`
+		HTML       string `json:"html"`
+		DBType     string `json:"dbType"`
 		Template   string `json:"template"`
 		Output     string `json:"output"`
 		ReportDate string `json:"reportDate"`
@@ -195,10 +201,12 @@ func apiGenerate(w http.ResponseWriter, r *http.Request) {
 		flusher.Flush()
 	}
 	proj := toProj(projectStore.Current())
-	// TEMP-QA: 录制 GUI 生成入参（定位 GUI/CLI 分叉，排查后删）
-	_ = os.WriteFile("qa_gui_params.log", []byte(fmt.Sprintf("node1=%s\nnode2=%s\ntpl=%s\nout=%s\ndate=%s\nproj=%+v\n",
-		req.Node1, req.Node2, req.Template, req.Output, req.ReportDate, proj)), 0o644)
-	result := engine.GenerateReport(req.Node1, req.Node2, req.Template, req.Output, req.ReportDate, send, proj)
+	var result map[string]interface{}
+	if req.HTML != "" {
+		result = engine.GenerateHTMLReport(req.HTML, req.DBType, req.Template, req.Output, req.ReportDate, send, proj)
+	} else {
+		result = engine.GenerateReport(req.Node1, req.Node2, req.Template, req.Output, req.ReportDate, send, proj)
+	}
 	send("_final", 100)
 	b, _ := json.Marshal(map[string]interface{}{"stage": "done", "result": result})
 	fmt.Fprintf(w, "data: %s\n\n", b)
@@ -250,16 +258,35 @@ func escapePs(s string) string {
 
 func apiOpen(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Query().Get("path")
-	if p == "" || !strings.HasPrefix(p, "D:\\") && !strings.HasPrefix(p, "E:\\") && !strings.HasPrefix(p, "F:\\") && !strings.HasPrefix(p, "C:\\") {
-		// 任意本地路径均可（本机工具）
+	if p == "" {
+		http.Error(w, `{"error":"路径不能为空"}`, http.StatusBadRequest)
+		return
 	}
+	st, err := os.Stat(p)
+	if err != nil {
+		w.WriteHeader(http.StatusNotFound)
+		writeJSON(w, map[string]interface{}{"error": "文件或目录不存在：" + p})
+		return
+	}
+
 	var cmd *exec.Cmd
-	if st, err := os.Stat(p); err == nil && st.IsDir() {
-		cmd = exec.Command("explorer", p)
-	} else {
-		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", p)
+	switch runtime.GOOS {
+	case "windows":
+		if st.IsDir() {
+			cmd = exec.Command("explorer", p)
+		} else {
+			cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", p)
+		}
+	case "darwin":
+		cmd = exec.Command("open", p)
+	default:
+		cmd = exec.Command("xdg-open", p)
 	}
-	_ = cmd.Start()
+	if err := cmd.Start(); err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		writeJSON(w, map[string]interface{}{"error": "无法打开：" + err.Error()})
+		return
+	}
 	writeJSON(w, map[string]interface{}{"ok": true})
 }
 

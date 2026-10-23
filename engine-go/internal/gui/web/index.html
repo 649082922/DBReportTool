@@ -167,7 +167,7 @@
     <div class="card hidden" id="scanCard">
       <b>扫描结果</b>
       <table id="dbTable">
-        <thead><tr><th style="width:30px"></th><th>数据库</th><th>节点</th><th>模板</th></tr></thead>
+        <thead><tr><th style="width:30px"></th><th>数据库</th><th>节点/文件</th><th>模板</th></tr></thead>
         <tbody></tbody>
       </table>
       <div class="row" style="margin-top:14px">
@@ -191,6 +191,22 @@
 <script>
 const $ = id => document.getElementById(id);
 async function api(url, opts) { const r = await fetch(url, opts); return r.json(); }
+function pathSep(p) {
+  return /^[A-Za-z]:[\\/]/.test(p) || p.includes('\\') ? '\\' : '/';
+}
+function joinLocalPath(base, name) {
+  const sep = pathSep(base);
+  return base.replace(/[\\/]+$/, '') + sep + name.replace(/^[\\/]+/, '');
+}
+function parentLocalPath(p) {
+  const clean = p.replace(/[\\/]+$/, '');
+  const i = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\'));
+  return i > 0 ? clean.slice(0, i) : clean;
+}
+function htmlAttr(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
 
 // ============ 模式切换 ============
 function goMode(m) {
@@ -348,7 +364,7 @@ async function generateOnline() {
     const bar = card.querySelector('.progress-bar > div'), stageEl = card.querySelector('.stage');
     await new Promise(resolve => {
       fetch('/api/generate_online', { method: 'POST', headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({ target: t, template: tpl, output: `${out}\\${baseName}_${t.service}_${(rdate||'').replace(/-/g,'')}.docx`, reportDate: rdate })
+        body: JSON.stringify({ target: t, template: tpl, output: joinLocalPath(out, `${baseName}_${t.service}_${(rdate||'').replace(/-/g,'')}.docx`), reportDate: rdate })
       }).then(r => {
         const reader = r.body.getReader(), dec = new TextDecoder();
         let buf = '';
@@ -387,7 +403,7 @@ function renderOnlineResult(card, r, t) {
       <div class="stage">严重 ${r.critical} · 警告 ${r.warning}</div></div></div>
     <ul class="issues">${issues}</ul>${notes}
     <div class="row" style="margin-top:10px">
-      <button onclick="openPath('${(r.output||'').replace(/\\/g,'\\\\')}')">打开报告</button>
+      <button data-path="${htmlAttr(r.output||'')}" onclick="openPath(this.dataset.path)">打开报告</button>
     </div>`;
 }
 
@@ -416,16 +432,21 @@ async function scan() {
   tb.innerHTML = '';
   DBS.forEach((db, i) => {
     const tr = document.createElement('tr');
-    const tplOk = db.hasMongo ? 'mongo' : (db.template ? 'ok' : 'miss');
-    const tplTxt = db.hasMongo ? 'Mongo HTML×' + db.mongoHtml.length : (db.template ? db.template.split('\\').pop() : '未找到模板');
-    tr.innerHTML = `<td><input type="checkbox" data-i="${i}" ${tplOk==='ok'?'checked':''} ${tplOk==='mongo'?'disabled':''}></td>` +
-      `<td><b>${db.key}</b></td><td>${db.hasMongo ? (db.mongoHtml||[]).length + ' 台' : (db.nodeDirs||[]).length + ' 节点'}</td>` +
-      `<td><span class="tag ${tplOk}">${tplTxt}</span></td>`;
+    const canGenerate = db.canGenerate === true;
+    const tplOk = db.template ? 'ok' : 'miss';
+    const tplTxt = db.template ? db.template.split(/[\\/]/).pop() : '未找到模板';
+    const countTxt = db.sourceKind === 'html'
+      ? (db.htmlFiles||[]).length + ' 个 HTML'
+      : (db.nodeDirs||[]).length + ' 节点';
+    const disabledTip = canGenerate ? '' : ' title="当前仅扫描展示，尚未接入该数据库的 Word 生成引擎"';
+    tr.innerHTML = `<td><input type="checkbox" data-i="${i}" ${canGenerate&&tplOk==='ok'?'checked':''} ${canGenerate?'':'disabled'}${disabledTip}></td>` +
+      `<td><b>${htmlAttr(db.key)}</b> <span class="stage">${htmlAttr(db.dbType||'')}</span></td><td>${countTxt}</td>` +
+      `<td><span class="tag ${tplOk}">${htmlAttr(tplTxt)}</span></td>`;
     tb.appendChild(tr);
   });
   $('scanCard').classList.remove('hidden');
   if (d.reportDate && !$('rdate').value) $('rdate').value = d.reportDate;
-  if (!$('outdir').value) $('outdir').value = root + '\\生成报告';
+  if (!$('outdir').value) $('outdir').value = joinLocalPath(root, '生成报告');
 }
 function toggleAll() {
   const boxes = [...document.querySelectorAll('#dbTable input[type=checkbox]:not(:disabled)')];
@@ -433,7 +454,8 @@ function toggleAll() {
   boxes.forEach(b => b.checked = !all);
 }
 async function generateAll() {
-  const sel = [...document.querySelectorAll('#dbTable input:checked')].map(x => DBS[+x.dataset.i]);
+  const sel = [...document.querySelectorAll('#dbTable input:checked')]
+    .map(x => DBS[+x.dataset.i]).filter(db => db.canGenerate === true);
   if (!sel.length) { alert('请至少勾选一个数据库'); return; }
   const rdate = $('rdate').value.trim(), outdir = $('outdir').value.trim();
   await saveProj(true);
@@ -443,11 +465,10 @@ async function generateAll() {
   const btn = $('genBtn'); btn.disabled = true;
   const state = $('genState');
   for (const db of sel) {
-    if (db.hasMongo) continue;
     state.textContent = `正在生成 ${db.key} ...`;
     const suffix = (rdate||'').replace(/-/g,'');
-    const multi = sel.filter(x => !x.hasMongo).length > 1;
-    const out = `${outdir}\\${baseName}${multi ? '_' + db.key : ''}${suffix ? '_' + suffix : ''}.docx`;
+    const multi = sel.length > 1;
+    const out = joinLocalPath(outdir, `${baseName}${multi ? '_' + db.key : ''}${suffix ? '_' + suffix : ''}.docx`);
     const card = document.createElement('div');
     card.className = 'card';
     card.innerHTML = `<b>${db.key}</b><div class="progress-bar"><div style="width:0%"></div></div><div class="stage">准备中</div>`;
@@ -455,7 +476,9 @@ async function generateAll() {
     const bar = card.querySelector('.progress-bar > div'), stageEl = card.querySelector('.stage');
     await new Promise(resolve => {
       fetch('/api/generate', { method: 'POST', headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({ node1: db.nodeDirs[0], node2: db.nodeDirs[1]||'', template: db.template, output: out, reportDate: rdate })
+        body: JSON.stringify(db.sourceKind === 'html'
+          ? { html: db.htmlFiles[0], dbType: db.dbType, template: db.template, output: out, reportDate: rdate }
+          : { node1: db.nodeDirs[0], node2: db.nodeDirs[1]||'', template: db.template, output: out, reportDate: rdate })
       }).then(r => {
         const reader = r.body.getReader(), dec = new TextDecoder();
         let buf = '';
@@ -495,11 +518,14 @@ function renderResult(card, r, out, key) {
     ${(r.projectApplied&&r.projectApplied.length)?`<div class="stage" style="margin-top:4px">封面注入: ${r.projectApplied.join(' · ')}</div>`:''}
     <ul class="issues">${issues}</ul>
     <div class="row" style="margin-top:10px">
-      <button onclick="openPath('${out.replace(/\\/g,'\\\\')}')">打开报告</button>
-      <button onclick="openPath('${out.replace(/\\/g,'\\\\').replace(/\\\\[^\\\\]+$/,'')}')">打开目录</button>
+      <button data-path="${htmlAttr(r.output||out)}" onclick="openPath(this.dataset.path)">打开报告</button>
+      <button data-path="${htmlAttr(parentLocalPath(r.output||out))}" onclick="openPath(this.dataset.path)">打开目录</button>
     </div>`;
 }
-async function openPath(p) { await api('/api/open?path=' + encodeURIComponent(p)); }
+async function openPath(p) {
+  const d = await api('/api/open?path=' + encodeURIComponent(p));
+  if (d.error) alert(d.error);
+}
 
 // 初始加载项目
 renderProjSelect();

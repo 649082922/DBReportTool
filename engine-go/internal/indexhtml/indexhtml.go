@@ -14,9 +14,10 @@ import (
 )
 
 type AlertGroup struct {
-	Time  string
-	Codes []string
-	Msgs  []string
+	Time   string
+	Codes  []string
+	Msgs   []string
+	Traces []string
 }
 
 type AlertInfo struct {
@@ -72,7 +73,7 @@ func ParseAlert(indexDir string) *AlertInfo {
 				continue
 			}
 			// 每行：[时间(仅组首), 错误码, 错误消息, trace]
-			code, msg := "", ""
+			code, msg, trace := "", "", ""
 			for _, c := range r[1:] {
 				t := strings.TrimSpace(c.Text)
 				if t == "" {
@@ -84,13 +85,18 @@ func ParseAlert(indexDir string) *AlertInfo {
 						continue
 					}
 				}
-				if msg == "" && !strings.HasSuffix(t, ".trc") && !strings.Contains(t, ".trc") {
+				if strings.Contains(t, ".trc") {
+					trace = t
+					continue
+				}
+				if msg == "" {
 					msg = t
 				}
 			}
 			if code != "" {
 				cur.Codes = append(cur.Codes, code)
 				cur.Msgs = append(cur.Msgs, msg)
+				cur.Traces = append(cur.Traces, trace)
 			}
 		}
 		for _, g := range info.Groups {
@@ -100,9 +106,6 @@ func ParseAlert(indexDir string) *AlertInfo {
 		}
 		if len(info.Groups) > 0 {
 			info.Latest = info.Groups[len(info.Groups)-1].Time
-		}
-		if len(info.Groups) > 8 {
-			info.Groups = info.Groups[len(info.Groups)-8:]
 		}
 	})
 	return info

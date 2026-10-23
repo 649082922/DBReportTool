@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -51,10 +52,22 @@ func GenerateReport(node1, node2, template, output, reportDate string, emit Prog
 	emit("alert", 35)
 	alert := indexhtml.ParseAlert(node1)
 	alertLog := &alertlog.ORAStats{Codes: map[string]int{}}
-	if p := findFile(node1, `^alert_.*\.log\.html$`, "Logs"); p != "" {
-		if st, err := alertlog.ORAStat(p); err == nil {
-			alertLog = st
+	for i, dir := range []string{node1, node2} {
+		if dir == "" {
+			continue
 		}
+		if p := findFile(dir, `^alert_.*\.log\.html$`, "Logs"); p != "" {
+			if st, err := alertlog.ORAStat(p); err == nil {
+				source := fmt.Sprintf("节点%d", i+1)
+				for j := range st.Events {
+					st.Events[j].Source = source
+				}
+				mergeAlertStats(alertLog, st)
+			}
+		}
+	}
+	if len(alertLog.Events) > 0 {
+		alert = alertInfoFromLog(alertLog)
 	}
 
 	emit("trends", 45)
@@ -117,8 +130,11 @@ func GenerateReport(node1, node2, template, output, reportDate string, emit Prog
 	emit("render", 75)
 	var doc *docx.Document
 	var docErr error
-	if _, builtin := docx.IsBuiltinTemplate(template); builtin {
-		doc, docErr = docx.OpenBlank("oracle") // 内置空白底版兜底
+	if kind, builtin := docx.IsBuiltinTemplate(template); builtin {
+		if kind != "oracle" {
+			return fail(fmt.Errorf("Oracle生成引擎不支持模板 %s", template))
+		}
+		doc, docErr = docx.OpenBlank(kind)
 	} else {
 		doc, docErr = docx.Open(template)
 	}
@@ -428,13 +444,7 @@ func osTables(os1, os2 osreport.Sections, kw string) ([]byte, bool) {
 
 func alertTable(alert *indexhtml.AlertInfo) []byte {
 	rows := [][]sandata.Cell{{{Text: "Time"}, {Text: "Error Code"}, {Text: "Error Message"}, {Text: "Trace File"}}}
-	groups := alert.Groups
-	truncated := false
-	// 告警过多时限流：仅保留最近 40 组（完整清单见采集目录 alert 日志），统计与结论不受影响
-	if len(groups) > 40 {
-		groups = groups[len(groups)-40:]
-		truncated = true
-	}
+	groups, truncated := limitAlertGroups(alert.Groups, 40)
 	for _, g := range groups {
 		for i := 0; i < len(g.Codes); i++ {
 			t := ""
@@ -445,7 +455,11 @@ func alertTable(alert *indexhtml.AlertInfo) []byte {
 			if i < len(g.Msgs) {
 				msg = g.Msgs[i]
 			}
-			rows = append(rows, [][]sandata.Cell{{{Text: t}, {Text: g.Codes[i], Red: true}, {Text: msg}, {}}}...)
+			trace := ""
+			if i < len(g.Traces) {
+				trace = g.Traces[i]
+			}
+			rows = append(rows, [][]sandata.Cell{{{Text: t}, {Text: g.Codes[i], Red: true}, {Text: msg}, {Text: trace}}}...)
 		}
 	}
 	if len(rows) == 1 {
@@ -454,10 +468,117 @@ func alertTable(alert *indexhtml.AlertInfo) []byte {
 	}
 	frag := docx.TableXML(rows, 0, false)
 	if truncated {
-		note := `<w:p><w:pPr><w:spacing w:before="20" w:after="0"/></w:pPr><w:r><w:rPr><w:sz w:val="14"/><w:szCs w:val="14"/><w:color w:val="808080"/></w:rPr><w:t xml:space="preserve">注：告警较多，表内仅列最近 40 组；全部错误统计见上方结论。</w:t></w:r></w:p>`
+		note := `<w:p><w:pPr><w:spacing w:before="20" w:after="0"/></w:pPr><w:r><w:rPr><w:sz w:val="14"/><w:szCs w:val="14"/><w:color w:val="808080"/></w:rPr><w:t xml:space="preserve">注：告警较多，表内按节点保留近期告警，共最多 40 组；全部错误统计见下方结论。</w:t></w:r></w:p>`
 		frag = append(frag, note...)
 	}
 	return frag
+}
+
+func limitAlertGroups(groups []indexhtml.AlertGroup, maxGroups int) ([]indexhtml.AlertGroup, bool) {
+	if maxGroups <= 0 || len(groups) <= maxGroups {
+		return groups, false
+	}
+	sourceOf := func(g indexhtml.AlertGroup) string {
+		if fields := strings.Fields(g.Time); len(fields) > 0 && strings.HasPrefix(fields[0], "节点") {
+			return fields[0]
+		}
+		return ""
+	}
+	var sources []string
+	seenSources := map[string]bool{}
+	for _, group := range groups {
+		source := sourceOf(group)
+		if source != "" && !seenSources[source] {
+			seenSources[source] = true
+			sources = append(sources, source)
+		}
+	}
+	if len(sources) < 2 {
+		return groups[len(groups)-maxGroups:], true
+	}
+
+	selected := make([]bool, len(groups))
+	quota := maxGroups / len(sources)
+	selectedCount := 0
+	for _, source := range sources {
+		taken := 0
+		for i := len(groups) - 1; i >= 0 && taken < quota; i-- {
+			if sourceOf(groups[i]) == source {
+				selected[i] = true
+				taken++
+				selectedCount++
+			}
+		}
+	}
+	for i := len(groups) - 1; i >= 0 && selectedCount < maxGroups; i-- {
+		if !selected[i] {
+			selected[i] = true
+			selectedCount++
+		}
+	}
+	out := make([]indexhtml.AlertGroup, 0, selectedCount)
+	for i, group := range groups {
+		if selected[i] {
+			out = append(out, group)
+		}
+	}
+	return out, true
+}
+
+func mergeAlertStats(dst, src *alertlog.ORAStats) {
+	if src == nil {
+		return
+	}
+	dst.Count += src.Count
+	if dst.Codes == nil {
+		dst.Codes = map[string]int{}
+	}
+	for code, count := range src.Codes {
+		dst.Codes[code] += count
+	}
+	if dst.First == "" || src.First != "" && src.First < dst.First {
+		dst.First = src.First
+	}
+	if src.Last > dst.Last {
+		dst.Last = src.Last
+	}
+	dst.Events = append(dst.Events, src.Events...)
+	sort.SliceStable(dst.Events, func(i, j int) bool {
+		if dst.Events[i].Time == dst.Events[j].Time {
+			return dst.Events[i].Source < dst.Events[j].Source
+		}
+		return dst.Events[i].Time < dst.Events[j].Time
+	})
+}
+
+func alertInfoFromLog(st *alertlog.ORAStats) *indexhtml.AlertInfo {
+	info := &indexhtml.AlertInfo{Codes: map[string]int{}}
+	if st == nil {
+		return info
+	}
+	for _, event := range st.Events {
+		displayTime := event.Time
+		if event.Source != "" {
+			if displayTime != "" {
+				displayTime = event.Source + " " + displayTime
+			} else {
+				displayTime = event.Source
+			}
+		}
+		if len(info.Groups) == 0 || info.Groups[len(info.Groups)-1].Time != displayTime {
+			info.Groups = append(info.Groups, indexhtml.AlertGroup{Time: displayTime})
+		}
+		group := &info.Groups[len(info.Groups)-1]
+		group.Codes = append(group.Codes, event.Code)
+		group.Msgs = append(group.Msgs, event.Message)
+		group.Traces = append(group.Traces, event.Trace)
+		info.Codes[event.Code]++
+	}
+	info.TotalGroups = len(info.Groups)
+	if len(info.Groups) > 0 {
+		info.Latest = info.Groups[len(info.Groups)-1].Time
+	}
+	return info
 }
 
 func awrTable(rep *sandata.Report, head *awr.Head) []byte {

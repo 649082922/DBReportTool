@@ -47,6 +47,28 @@ func xmlEscape(s string) string {
 	return r.Replace(s)
 }
 
+// ParagraphXML 生成可直接插入单元格的普通段落。
+func ParagraphXML(text string, bold bool, color string, halfPt int) []byte {
+	if halfPt <= 0 {
+		halfPt = 16
+	}
+	var b bytes.Buffer
+	b.WriteString(`<w:p><w:pPr><w:spacing w:before="50" w:after="50"/>`)
+	if bold {
+		b.WriteString(`<w:keepNext/>`)
+	}
+	b.WriteString(`</w:pPr><w:r><w:rPr>`)
+	if bold {
+		b.WriteString(`<w:b/>`)
+	}
+	if color != "" {
+		fmt.Fprintf(&b, `<w:color w:val="%s"/>`, xmlEscape(color))
+	}
+	fmt.Fprintf(&b, `<w:sz w:val="%d"/><w:szCs w:val="%d"/>`, halfPt, halfPt)
+	fmt.Fprintf(&b, `</w:rPr><w:t xml:space="preserve">%s</w:t></w:r></w:p>`, xmlEscape(text))
+	return b.Bytes()
+}
+
 // TableXML 生成嵌套表格 XML（对齐 sandata 观感：深蓝表头白字、斑马纹、红字告警）。
 func TableXML(rows [][]sandata.Cell, rowLimit int, tailMode bool) []byte {
 	return TableXMLSized(rows, rowLimit, tailMode, 16)

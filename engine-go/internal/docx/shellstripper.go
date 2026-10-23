@@ -737,16 +737,19 @@ func escapeXMLText(s string) string {
 // 壳（含"判断标准"的判定表壳）不删——SCN 壳检查内容格自带 "SCN Report" 题注，
 // 整壳删除会连带杀掉已插入的新表；壳内旧三元组由 UpdateSCNShell 覆写。
 func (d *Document) RemoveTemplateSCNTable() {
+	d.RemoveTemplateMetricTables("SCN Report")
+}
+
+// RemoveTemplateMetricTables 删除模板内旧指标值小表，同时保留外层“判断标准/状态/建议”壳。
+func (d *Document) RemoveTemplateMetricTables(markers ...string) {
 	x := d.XML()
-	if !bytes.Contains(x, []byte("SCN Report")) {
+	if len(markers) == 0 {
 		return
 	}
-	var out []byte
-	i := 0
-	last := 0
-	for i < len(x) {
+	type interval struct{ start, end int }
+	var removals []interval
+	for i := 0; i < len(x); i++ {
 		if !bytes.HasPrefix(x[i:], []byte("<w:tbl>")) {
-			i++
 			continue
 		}
 		end := matchTblEnd(x, i)
@@ -754,14 +757,25 @@ func (d *Document) RemoveTemplateSCNTable() {
 			break
 		}
 		tbl := x[i:end]
-		if bytes.Contains(tbl, []byte("SCN Report")) && !bytes.Contains(tbl, []byte("判断标准")) {
-			out = append(out, x[last:i]...)
-			last = end
+		matched := false
+		for _, marker := range markers {
+			if marker != "" && bytes.Contains(tbl, []byte(marker)) {
+				matched = true
+				break
+			}
 		}
-		i = end
+		if matched && !bytes.Contains(tbl, []byte("判断标准")) {
+			removals = append(removals, interval{i, end})
+		}
 	}
-	out = append(out, x[last:]...)
-	d.SetXML(out)
+	if len(removals) == 0 {
+		return
+	}
+	for i := len(removals) - 1; i >= 0; i-- {
+		r := removals[i]
+		x = append(append([]byte{}, x[:r.start]...), x[r.end:]...)
+	}
+	d.SetXML(x)
 }
 
 // RemoveSCNValueParas 清理散落在正文（表外）的旧 SCN 值段（"513.x"/"512.x"/"2.0763E+13" 等裸值行）。

@@ -37,8 +37,11 @@ func GenerateOnline(res *collect.Result, template, output, reportDate string, em
 	emit("render", 75)
 	var doc *docx.Document
 	var docErr error
-	if _, builtin := docx.IsBuiltinTemplate(template); builtin {
-		doc, docErr = docx.OpenBlank("oracle") // 内置空白底版兜底
+	if kind, builtin := docx.IsBuiltinTemplate(template); builtin {
+		if kind != "oracle" {
+			return fail(fmt.Errorf("Oracle在线生成引擎不支持模板 %s", template))
+		}
+		doc, docErr = docx.OpenBlank(kind)
 	} else {
 		doc, docErr = docx.Open(template)
 	}
